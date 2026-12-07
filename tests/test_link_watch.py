@@ -3,6 +3,7 @@
 import os
 import select
 import threading
+from typing import cast
 from unittest.mock import MagicMock, PropertyMock, call, patch
 
 import pytest
@@ -89,6 +90,11 @@ def _device(*results):
     return MagicMock(side_effect=list(results) + [None] * 100)
 
 
+def _log(link: LinkWatchdog) -> MagicMock:
+    """The mocked logger of a watchdog built by the tests."""
+    return cast(MagicMock, link.logger)
+
+
 def _link(**kwargs):
     kwargs.setdefault("logger", MagicMock())
     return LinkWatchdog("PPK2 SN", **kwargs)
@@ -102,7 +108,7 @@ def test_a_device_that_is_back_at_once(clock):
     assert attempt.call_count == 1
     assert link.reconnects == 1
     assert not link.lost
-    assert link.logger.warning.call_args_list == [
+    assert _log(link).warning.call_args_list == [
         call("%s left USB, reconnecting", "PPK2 SN"),
         call("%s connected again after %.1f s", "PPK2 SN", 0.0),
     ]
@@ -112,7 +118,7 @@ def test_the_error_that_showed_the_loss_is_logged(clock):
     """A failed call names what failed, e.g. a mux that does not answer."""
     link = _link()
     link.reconnect(_device(), cause=OSError("unknown hidapi error"))
-    fmt, name, cause = link.logger.warning.call_args_list[0].args
+    fmt, name, cause = _log(link).warning.call_args_list[0].args
     assert fmt == "%s left USB (%s), reconnecting"
     assert (name, str(cause)) == ("PPK2 SN", "unknown hidapi error")
 
@@ -177,13 +183,13 @@ def test_a_device_that_stays_away_is_reminded_of_now_and_then(clock):
         with pytest.raises(LinkDownError):
             link.reconnect(attempt)
         clock.now += 1.0
-    lines = [c.args[0] for c in link.logger.error.call_args_list]
+    lines = [c.args[0] for c in _log(link).error.call_args_list]
     assert lines == [
         "%s. Still looking for it",
         "%s is off USB for %.0f s, still looking for it",
         "%s is off USB for %.0f s, still looking for it",
     ]
-    assert link.logger.error.call_args_list[1].args[2] == pytest.approx(30.0)
+    assert _log(link).error.call_args_list[1].args[2] == pytest.approx(30.0)
 
     attempt.side_effect = None
     link.reconnect(attempt)
@@ -191,7 +197,7 @@ def test_a_device_that_stays_away_is_reminded_of_now_and_then(clock):
     with pytest.raises(LinkDownError):
         link.reconnect(attempt)
     # a new outage starts with the first line again
-    assert link.logger.error.call_args_list[-1].args[0] == "%s. Still looking for it"
+    assert _log(link).error.call_args_list[-1].args[0] == "%s. Still looking for it"
 
 
 def test_ensure_does_nothing_while_connected(clock):
@@ -353,7 +359,7 @@ def test_the_watchdog_keeps_watching_after_errors():
     finally:
         driver.link.stop()
     # LinkDownError was logged by reconnect(); the bug once, not per round
-    [line] = driver.link.logger.error.call_args_list
+    [line] = _log(driver.link).error.call_args_list
     assert line.args[:2] == ("%s watchdog check failed: %r", "dev")
     assert str(line.args[2]) == "bug"
 
@@ -366,4 +372,4 @@ def test_a_failing_check_is_logged_again_after_the_reminder_interval(clock):
     link._complain(RuntimeError("bug"))
     clock.now += 1
     link._complain(RuntimeError("bug"))
-    assert link.logger.error.call_count == 2
+    assert _log(link).error.call_count == 2
