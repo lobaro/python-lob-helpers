@@ -28,6 +28,30 @@ and as a log record, so a user sees it even before logging is configured.
 Pass a list to `deprecated` for an option that has been renamed more than once.
 Options that take no value, such as `action="store_true"`, work too.
 
+## Finding a device again that left USB
+
+`LinkWatchdog` reconnects a USB device for the driver that owns it. The driver
+keeps what only it knows, finding the device, opening it again and putting back
+its state, and hands that over as one function:
+
+```python
+from lob_hlpr import LinkWatchdog, port_hung_up
+
+
+class Driver:
+    def __init__(self):
+        self._link = LinkWatchdog("PPK2 F235DA093DBC", wait_s=30.0)
+        self._link.start(self, Driver._ensure_link, interval_s=1.0)
+
+    def _ensure_link(self):
+        self._link.ensure(lambda: port_hung_up(self._port), self._reopen)
+```
+
+The first reconnect after a loss waits for the device. If it stays away, every
+later call fails at once with `LinkDownError` and looks for it once, and the log
+gets a line now and then rather than one per try. The watchdog thread holds the
+driver weakly, so a driver dropped without `stop()` still releases its port.
+
 ## Installation
 
 This package should be available in `pypi` and can be installed with `pip` or
